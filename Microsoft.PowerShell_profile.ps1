@@ -1,5 +1,13 @@
 #Requires -Version 7.0
 
+# Refresh PATH from Windows so terminals inherit recent WinGet changes.
+$env:Path = @(
+    [Environment]::GetEnvironmentVariable('Path', 'Machine'),
+    [Environment]::GetEnvironmentVariable('Path', 'User'),
+    $env:Path
+) -join ';'
+$env:Path = ($env:Path -split ';' | Where-Object { $_ } | Select-Object -Unique) -join ';'
+
 $profileTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Starship Init (Cached execution)
