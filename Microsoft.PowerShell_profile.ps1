@@ -1,10 +1,10 @@
-#Requires -Version 7.0
+# Requires -Version 7.0
 
 # Refresh PATH from Windows so terminals inherit recent WinGet changes.
 $env:Path = @(
-    [Environment]::GetEnvironmentVariable('Path', 'Machine'),
-    [Environment]::GetEnvironmentVariable('Path', 'User'),
-    $env:Path
+	[Environment]::GetEnvironmentVariable('Path', 'Machine'),
+	[Environment]::GetEnvironmentVariable('Path', 'User'),
+	$env:Path
 ) -join ';'
 $env:Path = ($env:Path -split ';' | Where-Object { $_ } | Select-Object -Unique) -join ';'
 
@@ -12,47 +12,47 @@ $profileTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Starship Init (Cached execution)
 $starshipCache = "$HOME\.starship-init-cache.ps1"
-$starshipCmd   = Get-Command starship -ErrorAction SilentlyContinue
+$starshipCmd = Get-Command starship -ErrorAction SilentlyContinue
 
 if ($starshipCmd -and (
-        -not (Test-Path $starshipCache) -or
-        ($starshipCmd.Source -and (Get-Item $starshipCmd.Source).LastWriteTime -gt (Get-Item $starshipCache -ErrorAction SilentlyContinue).LastWriteTime)
-    )) {
-    & starship init powershell --print-full-init | Out-File -FilePath $starshipCache -Encoding utf8
+		-not (Test-Path $starshipCache) -or
+		($starshipCmd.Source -and (Get-Item $starshipCmd.Source).LastWriteTime -gt (Get-Item $starshipCache -ErrorAction SilentlyContinue).LastWriteTime)
+	)) {
+	& starship init powershell --print-full-init | Out-File -FilePath $starshipCache -Encoding utf8
 }
 
 if (Test-Path $starshipCache) {
-    try { . $starshipCache } catch {}
+	try { . $starshipCache } catch {}
 }
 
 # Fast PSReadLine Setup
 if (-not [Console]::IsOutputRedirected -and -not [Console]::IsInputRedirected) {
-    Set-PSReadLineOption -PredictionSource History -PredictionViewStyle ListView -EditMode Windows
+	Set-PSReadLineOption -PredictionSource History -PredictionViewStyle ListView -EditMode Windows
 } else {
-    Set-PSReadLineOption -PredictionSource None -EditMode Windows
+	Set-PSReadLineOption -PredictionSource None -EditMode Windows
 }
 
 # True Lazy Loading (Defers heavy module loading until shell is idle)
 $null = Register-EngineEvent -SourceIdentifier 'PowerShell.OnIdle' -MaxTriggerCount 1 -Action {
-    Import-Module -Name Terminal-Icons -Global -ErrorAction SilentlyContinue
-    Import-Module -Name Microsoft.WinGet.CommandNotFound -Global -ErrorAction SilentlyContinue
+	Import-Module -Name Terminal-Icons -Global -ErrorAction SilentlyContinue
+	Import-Module -Name Microsoft.WinGet.CommandNotFound -Global -ErrorAction SilentlyContinue
 
-    $scoopHook = & scoop-search --hook
-    if ($scoopHook) {
-        . ([scriptblock]::Create($scoopHook))
-    }
+	$scoopHook = & scoop-search --hook
+	if ($scoopHook) {
+		. ([scriptblock]::Create($scoopHook))
+	}
 }
 
 # System Functions
 function shutdown { param([Parameter(ValueFromRemainingArguments)]$Args) if ($Args) { shutdown.exe @Args } else { shutdown.exe /s /t 0 } }
-function restart  { param([Parameter(ValueFromRemainingArguments)]$Args) if ($Args) { shutdown.exe @Args } else { shutdown.exe /r /t 0 } }
-function abort    { shutdown.exe /a }
+function restart { param([Parameter(ValueFromRemainingArguments)]$Args) if ($Args) { shutdown.exe @Args } else { shutdown.exe /r /t 0 } }
+function abort { shutdown.exe /a }
 
 # Navigation Shortcuts
-function idocs  { Set-Location "$HOME\Documents\_Important Documents" }
+function idocs { Set-Location "$HOME\Documents\_Important Documents" }
 function coding { Set-Location "$HOME\Documents\_Important Documents\coding" }
-function docs   { Set-Location "$HOME\Documents" }
-function dtop   { Set-Location "$HOME\Desktop" }
+function docs { Set-Location "$HOME\Documents" }
+function dtop { Set-Location "$HOME\Desktop" }
 
 # File Operations
 function touch { param([string[]]$Files) foreach ($file in $Files) { if (-not (Test-Path $file)) { [System.IO.File]::Create($file).Dispose(); Write-Host "Created: $file" } } }
@@ -61,15 +61,31 @@ function nf { param([string]$name) New-Item -ItemType "file" -Path . -Name $name
 function mkcd { param([string]$dir) New-Item -ItemType Directory -Path $dir -Force | Out-Null && Set-Location $dir }
 function unzip { param([string]$file, [string]$destination = ".") Expand-Archive -Path $file -DestinationPath $destination }
 function resize {
-    if (-not (Test-Path -Path "resized" -PathType Container)) {
-        New-Item -ItemType Directory -Path "resized" | Out-Null
-    }
-    mogrify -path resized -resize "1024x1024>" *.jpg *.jpeg *.png *.webp *.tiff
+	if (-not (Test-Path -Path "resized" -PathType Container)) {
+		New-Item -ItemType Directory -Path "resized" | Out-Null
+	}
+	mogrify -path resized -resize "1024x1024>" *.jpg *.jpeg *.png *.webp *.tiff
 }
 function fix20 { Get-ChildItem -Filter "*%20*" -File -Recurse | Rename-Item -NewName { $_.Name -replace '%20', '' } }
 function getHash { param([string]$Path) (Get-FileHash -Path $Path).Hash }
-function pdf2md($file) {
-    python -c "import pymupdf4llm, pathlib, sys; p = pathlib.Path(sys.argv[1]); p.with_suffix('.md').write_text(pymupdf4llm.to_markdown(str(p)), encoding='utf-8')" $file
+function pdf2md {
+	param(
+		[string]$file,
+		[switch]$All
+	)
+
+	$files = if ($All) {
+		(Get-ChildItem *.pdf -File).FullName
+	} else {
+		$file
+	}
+
+	python -c @"
+import pymupdf4llm, pathlib, sys
+for a in sys.argv[1:]:
+    p = pathlib.Path(a)
+    p.with_suffix('.md').write_text(pymupdf4llm.to_markdown(a), encoding='utf-8')
+"@ @files
 }
 function cleanmp4 {
     param(
@@ -119,7 +135,7 @@ function uptime { Get-Uptime }
 function shizuku { param([Parameter(ValueFromRemainingArguments)]$AdbArgs) adb @AdbArgs shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh }
 function ep { nano $PROFILE }
 function nep { npp $PROFILE }
-function ch { 
+function ch {
     npp "$($env:APPDATA)\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
 }
 function source { . $PROFILE }
@@ -133,7 +149,8 @@ function winutil {
 }
 
 # Process Management
-function admin { param([string]$cmd = "") 
+function admin {
+    param([string]$cmd = "")
     $argList = "pwsh.exe -NoExit"
     if ($cmd -ne "") {
         $argList += " -Command $cmd"
@@ -177,8 +194,8 @@ function grep {
 }
 function which { param([string]$name) (Get-Command $name -ErrorAction SilentlyContinue).Source ?? (Get-Command $name -ErrorAction SilentlyContinue).Definition }
 function export { param([string]$name, [string]$value) Set-Item -Path "env:$name" -Value $value -Force }
-function head { param([string]$file, [int]$lines=10) Get-Content -Path $file -TotalCount $lines }
-function tail { param([string]$file, [int]$lines=10) Get-Content -Path $file -Tail $lines }
+function head { param([string]$file, [int]$lines = 10) Get-Content -Path $file -TotalCount $lines }
+function tail { param([string]$file, [int]$lines = 10) Get-Content -Path $file -Tail $lines }
 function hb { param([string]$text) Invoke-RestMethod -Uri "https://hastebin.com/documents" -Method Post -Body $text | Select-Object -ExpandProperty key }
 function wc { @($input).Count }
 
@@ -207,15 +224,15 @@ function ll { Get-ChildItem -Force }
 function lh {
     Get-ChildItem -Force | Select-Object Name,
     @{
-        Name = "Size"
+        Name       = "Size"
         Expression = {
             if (-not $_.PSIsContainer) {
                 $size = [double]$_.Length
                 switch ($size) {
-                    {$_ -ge 1GB} { "{0:N2} GB" -f ($size / 1GB); break }
-                    {$_ -ge 1MB} { "{0:N2} MB" -f ($size / 1MB); break }
-                    {$_ -ge 1KB} { "{0:N2} KB" -f ($size / 1KB); break }
-                    default      { "$($_.Length) B" }
+                    { $_ -ge 1GB } { "{0:N2} GB" -f ($size / 1GB); break }
+                    { $_ -ge 1MB } { "{0:N2} MB" -f ($size / 1MB); break }
+                    { $_ -ge 1KB } { "{0:N2} KB" -f ($size / 1KB); break }
+                    default { "$($_.Length) B" }
                 }
             } else {
                 ""  # Leave blank for directories
