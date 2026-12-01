@@ -43,31 +43,84 @@ $null = Register-EngineEvent -SourceIdentifier 'PowerShell.OnIdle' -MaxTriggerCo
 	}
 }
 
-# System Functions
+# System & Power
 function shutdown { param([Parameter(ValueFromRemainingArguments)]$Args) if ($Args) { shutdown.exe @Args } else { shutdown.exe /s /t 0 } }
 function restart { param([Parameter(ValueFromRemainingArguments)]$Args) if ($Args) { shutdown.exe @Args } else { shutdown.exe /r /t 0 } }
 function abort { shutdown.exe /a }
+function df { Get-Volume }
+function sysinfo { Get-ComputerInfo }
+function uptime { Get-Uptime }
+function flushdns { Clear-DnsClientCache; Write-Host "DNS cache flushed" }
+function ipa { Invoke-RestMethod -Uri "https://api.ipify.org" }
+function winutil {
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]"Administrator")) {
+        Start-Process pwsh.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"& { iwr -useb https://christitus.com/win | iex }`"" -Verb RunAs
+        return
+    }
+    iwr -useb https://christitus.com/win | iex
+}
 
-# Navigation Shortcuts
+# Shell & Profile
+function ep { nano $PROFILE }
+function nep { npp $PROFILE }
+function ch {
+    npp "$($env:APPDATA)\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
+}
+function source { . $PROFILE }
+function admin {
+    param([string]$cmd = "")
+    $argList = "pwsh.exe -NoExit"
+    if ($cmd -ne "") {
+        $argList += " -Command $cmd"
+    }
+    Start-Process wt -Verb runAs -ArgumentList $argList
+}
+function which { param([string]$name) (Get-Command $name -ErrorAction SilentlyContinue).Source ?? (Get-Command $name -ErrorAction SilentlyContinue).Definition }
+function export { param([string]$name, [string]$value) Set-Item -Path "env:$name" -Value $value -Force }
+
+# Navigation
 function idocs { Set-Location "$HOME\Documents\_Important Documents" }
 function coding { Set-Location "$HOME\Documents\_Important Documents\coding" }
 function docs { Set-Location "$HOME\Documents" }
 function dtop { Set-Location "$HOME\Desktop" }
 
 # File Operations
-function touch { param([string[]]$Files) foreach ($file in $Files) { if (-not (Test-Path $file)) { [System.IO.File]::Create($file).Dispose(); Write-Host "Created: $file" } } }
+function ll { Get-ChildItem -Force }
+function lh {
+    Get-ChildItem -Force | Select-Object Name,
+    @{
+        Name       = "Size"
+        Expression = {
+            if (-not $_.PSIsContainer) {
+                $size = [double]$_.Length
+                switch ($size) {
+                    { $_ -ge 1GB } { "{0:N2} GB" -f ($size / 1GB); break }
+                    { $_ -ge 1MB } { "{0:N2} MB" -f ($size / 1MB); break }
+                    { $_ -ge 1KB } { "{0:N2} KB" -f ($size / 1KB); break }
+                    default { "$($_.Length) B" }
+                }
+            } else {
+                ""  # Leave blank for directories
+            }
+        }
+    },
+    LastWriteTime | Format-Table -AutoSize
+}
 function open { param([string]$Dir = ".") Invoke-Item $Dir }
+function touch { param([string[]]$Files) foreach ($file in $Files) { if (-not (Test-Path $file)) { [System.IO.File]::Create($file).Dispose(); Write-Host "Created: $file" } } }
 function nf { param([string]$name) New-Item -ItemType "file" -Path . -Name $name }
 function mkcd { param([string]$dir) New-Item -ItemType Directory -Path $dir -Force | Out-Null && Set-Location $dir }
 function unzip { param([string]$file, [string]$destination = ".") Expand-Archive -Path $file -DestinationPath $destination }
+function fix20 { Get-ChildItem -Filter "*%20*" -File -Recurse | Rename-Item -NewName { $_.Name -replace '%20', '' } }
+function getHash { param([string]$Path) (Get-FileHash -Path $Path).Hash }
+
+# Media & Documents
 function resize {
 	if (-not (Test-Path -Path "resized" -PathType Container)) {
 		New-Item -ItemType Directory -Path "resized" | Out-Null
 	}
 	mogrify -path resized -resize "1024x1024>" *.jpg *.jpeg *.png *.webp *.tiff
 }
-function fix20 { Get-ChildItem -Filter "*%20*" -File -Recurse | Rename-Item -NewName { $_.Name -replace '%20', '' } }
-function getHash { param([string]$Path) (Get-FileHash -Path $Path).Hash }
 function pdf2md {
 	param(
 		[string]$file,
@@ -127,41 +180,77 @@ function uvx {
     if ($MyInvocation.ExpectingInput) { $input | uvx.exe @args } else { uvx.exe @args }
 }
 
-# System Operations
-function df { Get-Volume }
-function sysinfo { Get-ComputerInfo }
-function flushdns { Clear-DnsClientCache; Write-Host "DNS cache flushed" }
-function uptime { Get-Uptime }
-function shizuku { param([Parameter(ValueFromRemainingArguments)]$AdbArgs) adb @AdbArgs shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh }
-function ep { nano $PROFILE }
-function nep { npp $PROFILE }
-function ch {
-    npp "$($env:APPDATA)\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
-}
-function source { . $PROFILE }
-function ipa { Invoke-RestMethod -Uri "https://api.ipify.org" }
-function winutil {
-    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]"Administrator")) {
-        Start-Process pwsh.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"& { iwr -useb https://christitus.com/win | iex }`"" -Verb RunAs
+# Hugging Face CLI
+function Invoke-HfDownload {
+    param(
+        [Parameter(Position = 0)][string]$Repo,
+        [Alias('l')][switch]$Local,
+        [Parameter(ValueFromRemainingArguments)][string[]]$Rest
+    )
+    if ($Repo -in '-h', '--help' -or $Rest -contains '-h' -or $Rest -contains '--help') {
+        & hf download --help
         return
     }
-    iwr -useb https://christitus.com/win | iex
+    if (-not $Repo) {
+        Write-Error "Usage: hfdown <repo> [files...] [-l] [hf options]"
+        return
+    }
+    if ($Local -and ($Rest | Where-Object { $_ -eq '--local-dir' -or $_ -like '--local-dir=*' })) {
+        Write-Error "Cannot combine -l with --local-dir."
+        return
+    }
+    $hfArgs = @('download', $Repo)
+    if ($Rest) { $hfArgs += $Rest }
+    if ($Local) { $hfArgs += '--local-dir', '.' }
+    & hf @hfArgs
+}
+
+function Invoke-HfUpload {
+    param(
+        [Parameter(Position = 0)][string]$Repo,
+        [Parameter(Position = 1)][string]$Path,
+        [Alias('d')][string]$Dir,
+        [Parameter(ValueFromRemainingArguments)][string[]]$Rest
+    )
+    if ($Repo -in '-h', '--help' -or $Path -in '-h', '--help' -or $Rest -contains '-h' -or $Rest -contains '--help') {
+        & hf upload --help
+        return
+    }
+    if (-not $Repo -or -not $Path) {
+        Write-Error "Usage: hfup <repo> <path> [-d <remote-dir>] [hf options]"
+        return
+    }
+    if ($PSBoundParameters.ContainsKey('Dir') -and [string]::IsNullOrWhiteSpace($Dir)) {
+        Write-Error "-d requires a non-empty directory."
+        return
+    }
+    $hfArgs = @('upload', $Repo, $Path)
+    if ($PSBoundParameters.ContainsKey('Dir')) {
+        $cleanDir = ($Dir.Trim() -replace '\\', '/' -replace '^(\./)+', '').Trim('/')
+        $isRoot = ($cleanDir -eq '' -or $cleanDir -eq '.')
+        $isDirOrGlob = (-not (Test-Path -LiteralPath $Path -PathType Leaf)) -and (
+            (Test-Path -LiteralPath $Path -PathType Container) -or ($Path -match '[*?]')
+        )
+        $leaf = [IO.Path]::GetFileName($Path.TrimEnd('\', '/'))
+        $remote = if ($isDirOrGlob) {
+            if ($isRoot) { '.' } else { $cleanDir }
+        } elseif ($isRoot) {
+            $leaf
+        } else {
+            "$cleanDir/$leaf"
+        }
+        $hfArgs += $remote
+    }
+    if ($Rest) { $hfArgs += $Rest }
+    & hf @hfArgs
 }
 
 # Process Management
-function admin {
-    param([string]$cmd = "")
-    $argList = "pwsh.exe -NoExit"
-    if ($cmd -ne "") {
-        $argList += " -Command $cmd"
-    }
-    Start-Process wt -Verb runAs -ArgumentList $argList
-}
 function pkill { param([string]$identifier) Stop-Process -Name $identifier -Force }
 function pgrep { param([string]$name) Get-Process -Name $name }
 function pfind { param([int]$port) Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue | Select-Object LocalAddress, LocalPort, State, OwningProcess }
-function k9 { param([string]$process) Stop-Process -Name $process -Force }
 
+# Text Processing
 function grep {
     [CmdletBinding()]
     param(
@@ -192,11 +281,8 @@ function grep {
         }
     }
 }
-function which { param([string]$name) (Get-Command $name -ErrorAction SilentlyContinue).Source ?? (Get-Command $name -ErrorAction SilentlyContinue).Definition }
-function export { param([string]$name, [string]$value) Set-Item -Path "env:$name" -Value $value -Force }
 function head { param([string]$file, [int]$lines = 10) Get-Content -Path $file -TotalCount $lines }
 function tail { param([string]$file, [int]$lines = 10) Get-Content -Path $file -Tail $lines }
-function hb { param([string]$text) Invoke-RestMethod -Uri "https://hastebin.com/documents" -Method Post -Body $text | Select-Object -ExpandProperty key }
 function wc { @($input).Count }
 
 # Git Shortcuts
@@ -213,6 +299,10 @@ function gsmudge { $env:GIT_LFS_SKIP_SMUDGE = "1" }
 function cpy { param([string]$text) Set-Clipboard $text }
 function pst { Get-Clipboard }
 
+# Misc Utilities
+function shizuku { param([Parameter(ValueFromRemainingArguments)]$AdbArgs) adb @AdbArgs shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh }
+function hb { param([string]$text) Invoke-RestMethod -Uri "https://hastebin.com/documents" -Method Post -Body $text | Select-Object -ExpandProperty key }
+
 # Aliases
 Set-Alias npp "C:\Program Files\Notepad++\notepad++.exe"
 Set-Alias whr where.exe
@@ -220,89 +310,89 @@ Set-Alias pm pnpm
 Set-Alias yn yarn
 Set-Alias cc Clear-Cache
 Set-Alias nload win-nload
-function ll { Get-ChildItem -Force }
-function lh {
-    Get-ChildItem -Force | Select-Object Name,
-    @{
-        Name       = "Size"
-        Expression = {
-            if (-not $_.PSIsContainer) {
-                $size = [double]$_.Length
-                switch ($size) {
-                    { $_ -ge 1GB } { "{0:N2} GB" -f ($size / 1GB); break }
-                    { $_ -ge 1MB } { "{0:N2} MB" -f ($size / 1MB); break }
-                    { $_ -ge 1KB } { "{0:N2} KB" -f ($size / 1KB); break }
-                    default { "$($_.Length) B" }
-                }
-            } else {
-                ""  # Leave blank for directories
-            }
-        }
-    },
-    LastWriteTime | Format-Table -AutoSize
-}
+Set-Alias hfdown Invoke-HfDownload
+Set-Alias hfup Invoke-HfUpload
 
 # Help Function
 function Show-Help {
-    @'
+    $help = @'
 PowerShell Profile Help
 =======================
 
-Functions:
-------------
+System & Power:
+---------------
 Clear-Cache (cc) - Clears Windows and User cache directories.
-shutdown [args] - Shuts down computer (defaults to -s -t 0).
-restart [args] - Restarts computer (defaults to -r -t 0).
+shutdown [args] - Shuts down computer (defaults to /s /t 0).
+restart [args] - Restarts computer (defaults to /r /t 0).
 abort - Aborts active shutdown.
-idocs - Navigate to _Important Documents directory.
-coding - Navigate to coding directory under _Important Documents.
-docs - Navigate to Documents directory.
-dtop - Navigate to Desktop directory.
-touch <file(s)> - Creates new file(s) if not existing.
-resize - Creates 'resized' directory and resizes images to 1024px.
-fix20 - Replaces '%20' in filenames with empty string.
-getHash - Returns hash of input file.
-pdf2md - Converts PDF file to Markdown.
-cleanmp4 [file] [-a] [-o] - Strips metadata from mp4 via exiftool (-a all in dir, -o overwrite).
-uv [args] - uv wrapper with per-drive cache.
-uvx [args] - uvx wrapper with per-drive cache.
-open <dir> - Opens directory via default handler.
-nf <name> - Creates new file with given name.
-mkcd <dir> - Creates directory and enters it.
-unzip <file> [dest] - Extracts contents of zip file.
 df - Displays disk volumes.
 sysinfo - Displays system information.
-flushdns - Clears DNS client cache.
 uptime - Displays system uptime.
-shizuku [args] - Executes Shizuku command with ADB.
+flushdns - Clears DNS client cache.
+ipa - Displays public IP address.
+winutil - Runs Chris Titus Tech winutil script.
+
+Shell & Profile:
+----------------
+Show-Help [query] - Displays or searches profile help.
 ep - Opens profile in Nano.
 nep - Opens profile in Notepad++.
 ch - Opens console history in Notepad++.
 source - Reloads profile.
-ipa - Displays public IP address.
-winutil - Runs Chris Titus Tech winutil script.
+admin [cmd] - Runs command in elevated terminal.
+which <cmd> - Displays command path or definition.
+export <name> <value> - Sets environment variable.
+
+Navigation:
+-----------
+idocs - Navigate to _Important Documents directory.
+coding - Navigate to coding directory under _Important Documents.
+docs - Navigate to Documents directory.
+dtop - Navigate to Desktop directory.
+
+File Operations:
+----------------
+ll - List files including hidden.
+lh - Long listing of files with human-readable sizes.
+open [dir] - Opens directory via default handler.
+touch <file(s)> - Creates new file(s) if not existing.
+nf <name> - Creates new file with given name.
+mkcd <dir> - Creates directory and enters it.
+unzip <file> [dest] - Extracts contents of zip file.
+fix20 - Replaces '%20' in filenames with empty string.
+getHash <path> - Returns hash of input file.
+
+Media & Documents:
+------------------
+resize - Creates 'resized' directory and resizes images to 1024px.
+pdf2md [file] [-All] - Converts PDF file(s) to Markdown.
+cleanmp4 [file] [-a] [-o] - Strips metadata from mp4 via exiftool (-a all in dir, -o overwrite).
+
+Python / UV Tooling:
+--------------------
+uv [args] - uv wrapper with per-drive cache.
+uvx [args] - uvx wrapper with per-drive cache.
+
+Hugging Face CLI:
+-----------------
+Invoke-HfDownload (hfdown) <repo> [files...] [-l] [args] - Downloads from HF Hub (-l for --local-dir .).
+Invoke-HfUpload (hfup) <repo> <path> [-d <dir>] [args] - Uploads file/folder/glob to HF Hub (-d for remote folder).
 
 Process Management:
---------------------
-admin <cmd> - Runs command in elevated terminal.
+-------------------
 pkill <name> - Kills process by name.
 pgrep <name> - Searches processes by name.
 pfind <port> - Finds processes listening on port.
-k9 <name> - Kills process by name.
 
 Text Processing:
 ----------------
 grep <regex> [dir] [-File|-f|-r] - Filters pipeline. Only searches files when -File flag passed.
-sed <file> <find> <replace> - Regex replaces text in file.
-which <cmd> - Displays command path or definition.
-export <name> <value> - Sets environment variable.
 head <file> [lines] - First lines of file.
 tail <file> [lines] - Last lines of file.
-hb <text> - Uploads text to Hastebin.
 wc - Counts piped lines.
 
 Git Shortcuts:
-----------------
+--------------
 gs - git status
 ga - git add .
 gpull - git pull
@@ -313,20 +403,53 @@ lazyg <msg> - git add . && git commit -m <msg> && git push
 gsmudge - Sets GIT_LFS_SKIP_SMUDGE=1
 
 Clipboard:
------------
+----------
 cpy <text> - Copies text to clipboard.
 pst - Pastes text from clipboard.
 
+Misc Utilities:
+---------------
+shizuku [args] - Executes Shizuku command with ADB.
+hb <text> - Uploads text to Hastebin.
+
 Aliases:
----------
+--------
 npp - Notepad++
 whr - where.exe
 pm - pnpm
 yn - yarn
 cc - Clear-Cache
-ll - List files including hidden
-lh - Long listing of files
-'@ -split "`r?`n"
+nload - win-nload
+hfdown - Invoke-HfDownload
+hfup - Invoke-HfUpload
+'@
+    $q = ($args -join ' ').Trim()
+    if (-not $q) {
+        return ($help -split "`r?`n")
+    }
+    $sections = ($help -split "`r?`n`r?`n") | Select-Object -Skip 1
+    $results = foreach ($section in $sections) {
+        $lines = $section -split "`r?`n"
+        $header, $rule = $lines[0], $lines[1]
+        $items = $lines | Select-Object -Skip 2
+        if ($header.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $header, $rule
+            $items
+            ""
+        } else {
+            $matched = $items | Where-Object { $_.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+            if ($matched) {
+                $header, $rule
+                $matched
+                ""
+            }
+        }
+    }
+    if (-not $results) {
+        Write-Host "No help entries matching '$q'." -ForegroundColor Yellow
+        return
+    }
+    $results[0..($results.Count - 2)]
 }
 
 # Auto-import all .ps1 files from Scripts directory
